@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// first import on purpose: registers the OTel SDK (when LEAKDOWN_OTEL=1) before anything else runs
+import { setRunSiteUrl, withRunSpan } from "./instrumentation.js";
+import { loadDotEnv } from "./env.js";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { BrowserDriver } from "./browser/driver.js";
@@ -130,22 +133,6 @@ function randomRunPlan(n: number, url?: string): string[] {
     { length: Math.min(n, MAX_RUNS) },
     () => pool[Math.floor(Math.random() * pool.length)],
   );
-}
-
-/** Load KEY=VALUE pairs from .env in the cwd (existing env vars win) */
-function loadDotEnv() {
-  const path = resolve(".env");
-  if (!existsSync(path)) return;
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*)\s*$/);
-    if (!m) continue;
-    const key = m[1];
-    let value = m[2];
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    if (!(key in process.env)) process.env[key] = value;
-  }
 }
 
 let warnedMailCompat = false;
@@ -2416,6 +2403,8 @@ async function main() {
   const common = parseCommon(argv);
   const force = argv.includes("--force");
   const positionals = positionalsOf(argv);
+  // the run span's site.url, when this invocation targets a site (not a legacy subcommand)
+  if (positionals[0] && !LEGACY.has(argv[0])) setRunSiteUrl(normalizeUrl(positionals[0]));
 
   // standalone modes — each ends the run
   if (argv.includes("--doctor")) {
@@ -2564,7 +2553,7 @@ async function legacy(command: string, rest: string[]) {
   }
 }
 
-main().catch((e) => {
+withRunSpan(() => main()).catch((e) => {
   if (e instanceof PromptCancelled) {
     console.log("\n  cancelled.\n");
     process.exit(130);

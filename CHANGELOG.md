@@ -6,6 +6,8 @@ tags `v<version>`, and publishes the same text as a GitHub Release.
 
 ## Unreleased
 
+**Optional OpenTelemetry OTLP tracing, off by default.** `LEAKDOWN_OTEL=1` (shell or `.env`) exports traces to `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` ?? `LEAKDOWN_OTEL_ENDPOINT` ?? `http://localhost:4318/v1/traces`, with `service.name=leakdown-cli`. One `leakdown.run` span per run, one `leakdown.step` span per agent step with the decision attributes, and one `gen_ai.client.inference` span per brain call nested under its step with model and token usage. A drop-off marks the exit step's span ERROR with `dropoff=true`. With the variable unset, no SDK is loaded and no network call is made — runs are byte-identical to before.
+
 ## 0.8.1 — 2026-09-19
 
 **One model per role, not one per run.** `--model-for <role>=<model>` pins a

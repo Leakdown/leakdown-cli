@@ -69,6 +69,29 @@ Each persona's mail is moved to that mailbox's Trash when its session ends (Gmai
 
 `--mailtest` proves the SMTP and IMAP side. Every run checks the mailbox once a day and marks its sessions; if two prospects blame email and nothing inbound arrived, the report says the verdicts are unverified rather than blaming your site.
 
+## Tracing (OpenTelemetry)
+
+Off by default, and when it is off nothing is sent anywhere. Set `LEAKDOWN_OTEL=1` (in the shell or in `.env`) to export OTLP traces; setting an endpoint variable alone also turns it on:
+
+```
+LEAKDOWN_OTEL=1
+# where traces go — the standard variable wins, then ours, then localhost:
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://localhost:4318/v1/traces"   # standard OTel var
+LEAKDOWN_OTEL_ENDPOINT="http://localhost:4318/v1/traces"                # leakdown's own
+```
+
+One trace per run: a `leakdown.run` span (`site.url`) parent of one `leakdown.step` span per agent step (`step.n`, `step.url`, `decision.action`, `decision.confusion`, `decision.emotion`, `screenshot`), each with one `gen_ai.client.inference` span per brain call nested under it (`gen_ai.system`, `gen_ai.request.model`, token usage, `llm.ms`). A drop-off — the prospect walked out or ran out of patience — marks that step's span ERROR with `dropoff=true`.
+
+Against a local [OpenObserve](https://openobserve.ai) single binary:
+
+```bash
+docker run -d -p 5080:5080 -p 4318:4318 \
+  -e ZO_ROOT_USER_EMAIL=root@example.com -e ZO_ROOT_USER_PASSWORD=complexpassword \
+  openobserve/openobserve:latest
+LEAKDOWN_OTEL=1 leakdown <url> --yes --headless
+# open http://localhost:5080 → Streams → traces
+```
+
 ## Other ways to run it
 
 ```bash

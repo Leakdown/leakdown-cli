@@ -11,6 +11,7 @@ import type { BrowserDriver } from "./browser/driver.js";
 import type { Brain } from "./types.js";
 import { appendFileSync } from "node:fs";
 import { buildVerificationPrompt, fenceSafe } from "./brain/prompt.js";
+import { startStepSpan, type StepSpan } from "./instrumentation.js";
 import { blockedAction } from "./safety.js";
 import { parseVerdict } from "./brain/adapters/cli-brain.js";
 import type { Judge } from "./brain/judge.js";
@@ -117,8 +118,13 @@ export async function runSession(opts: SessionOptions): Promise<SessionResult> {
   let waivedMs = 0;
   let lastSnapshot = "";
   let asserted: AssertionResult[] | undefined;
+  // one OTel span per iteration; ended at the top of the next one or after the
+  // loop, so every break/continue path closes it without touching each one
+  let stepSpan: StepSpan | null = null;
 
   for (let step = 1; spent < persona.patience_steps && step <= maxSteps; step++) {
+    stepSpan?.end();
+    stepSpan = startStepSpan(step);
     const elapsedMs = Date.now() - startedAt - waivedMs;
     if (elapsedMs > budgetMs) {
       exit = {
@@ -140,6 +146,8 @@ export async function runSession(opts: SessionOptions): Promise<SessionResult> {
       break;
     }
     lastSnapshot = snap.ariaYaml;
+    stepSpan.setUrl(snap.url);
+    stepSpan.setScreenshot(!!screenshotPath);
 
     // the approved flow's boundary — checked before thinking, so it costs no call
     if (opts.stopWhen && checkAssertions([{ label: opts.stopWhen.label, expected: opts.stopWhen.text }], snap.ariaYaml)[0].ok) {
@@ -170,11 +178,13 @@ export async function runSession(opts: SessionOptions): Promise<SessionResult> {
     let decision: Decision;
     const thinkStart = Date.now();
     try {
-      decision = await brain.decide(ctx);
+      // the step span is the active parent here, so the brain's LLM span nests under it
+      decision = await stepSpan.wrap(() => brain.decide(ctx));
       // Brain latency is the CLI's speed, not the site's friction — waive it
       // from the wall clock the same way mail polling is waived. A slow model
       // now buys fewer steps only through its own patience, not the timer.
       waivedMs += Date.now() - thinkStart;
+      stepSpan.setDecision(decision);
     } catch (e) {
       console.log(`${tag ? `  ${tag}brain` : ""} failed`);
       // the model, not the site: a usage limit or outage is not evidence about the page
@@ -395,6 +405,15 @@ export async function runSession(opts: SessionOptions): Promise<SessionResult> {
       kind: "guardrail",
       detail: `Ran out of patience after ${persona.patience_steps} steps without completing the goal`,
     };
+  }
+
+  // the exit step's span: a walk-out (abandoned, or guardrail = out of patience
+  // / stuck / broken page) is a drop-off — ERROR status so it stands out in a trace
+  if (stepSpan) {
+    if (exit.kind === "abandoned" || exit.kind === "guardrail") {
+      stepSpan.markDropoff(exit.kind === "abandoned" ? exit.reason : exit.detail);
+    }
+    stepSpan.end();
   }
 
   // never claimed complete: still say what the last page showed

@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import type { Brain, BrainContext, Decision } from "../../types.js";
 import { DecisionSchema, VerdictSchema } from "../../types.js";
+import { startLlmSpan } from "../../instrumentation.js";
 
 const TIMEOUT_MS = 300_000;
 /** Attempts per decision. Each attempt is its own CLI call, so this bounds cost. */
@@ -169,49 +170,62 @@ export function makeCliBrain(opts: CliBrainOptions): Brain & {
   };
 
   async function runOnce(prompt: string, system?: string): Promise<string> {
-    const callStart = Date.now();
-    const result = await import("execa").then(({ execa }) =>
-      execa(opts.command, opts.args(prompt, { model: self.model, effort: self.effort, allowDir: self.allowDir, system }), {
-        stdin: "ignore",
-        // run outside the project so the CLI does not load this repo's own
-        // AGENTS.md/CLAUDE.md into a persona that is meant to know nothing
-        cwd: tmpdir(),
-        // extendEnv:false — execa merges `env` over the full parent env by
-        // default, which would silently defeat the allowlist below
-        extendEnv: false,
-        env: { ...spawnEnv(), ...(opts.env ?? {}) },
-        timeout: opts.timeoutMs ?? TIMEOUT_MS,
-        reject: false,
-      }),
-    );
-    if (result.failed && !result.stdout) {
-      throw new Error(
-        `${opts.name} CLI failed: ${result.stderr || result.shortMessage}`,
+    // one OTel span per CLI call, child of the current step span; the usage
+    // figures recorded below are mirrored onto the span
+    return startLlmSpan({ system: opts.name, model: self.model }, async (llm) => {
+      const callStart = Date.now();
+      const result = await import("execa").then(({ execa }) =>
+        execa(opts.command, opts.args(prompt, { model: self.model, effort: self.effort, allowDir: self.allowDir, system }), {
+          stdin: "ignore",
+          // run outside the project so the CLI does not load this repo's own
+          // AGENTS.md/CLAUDE.md into a persona that is meant to know nothing
+          cwd: tmpdir(),
+          // extendEnv:false — execa merges `env` over the full parent env by
+          // default, which would silently defeat the allowlist below
+          extendEnv: false,
+          env: { ...spawnEnv(), ...(opts.env ?? {}) },
+          timeout: opts.timeoutMs ?? TIMEOUT_MS,
+          reject: false,
+        }),
       );
-    }
+      if (result.failed && !result.stdout) {
+        throw new Error(
+          `${opts.name} CLI failed: ${result.stderr || result.shortMessage}`,
+        );
+      }
 
-    // every attempt counts, retries included — that is the point of `calls`
-    usage.calls++;
-    const reported = opts.extractUsage?.(result.stdout);
-    if (reported) {
-      usage.reported = true;
-      usage.inputTokens += reported.inputTokens ?? 0;
-      usage.outputTokens += reported.outputTokens ?? 0;
-      usage.cacheReadTokens += reported.cacheReadTokens ?? 0;
-      usage.cacheCreateTokens += reported.cacheCreateTokens ?? 0;
-      usage.costUsd += reported.costUsd ?? 0;
-      usage.perCall.push({
-        n: usage.calls,
-        inputTokens: reported.inputTokens ?? 0,
-        outputTokens: reported.outputTokens ?? 0,
-        cacheReadTokens: reported.cacheReadTokens ?? 0,
-        cacheCreateTokens: reported.cacheCreateTokens ?? 0,
-        costUsd: reported.costUsd ?? 0,
-        ms: Date.now() - callStart,
-      });
-    }
+      // every attempt counts, retries included — that is the point of `calls`
+      usage.calls++;
+      const reported = opts.extractUsage?.(result.stdout);
+      if (reported) {
+        usage.reported = true;
+        usage.inputTokens += reported.inputTokens ?? 0;
+        usage.outputTokens += reported.outputTokens ?? 0;
+        usage.cacheReadTokens += reported.cacheReadTokens ?? 0;
+        usage.cacheCreateTokens += reported.cacheCreateTokens ?? 0;
+        usage.costUsd += reported.costUsd ?? 0;
+        usage.perCall.push({
+          n: usage.calls,
+          inputTokens: reported.inputTokens ?? 0,
+          outputTokens: reported.outputTokens ?? 0,
+          cacheReadTokens: reported.cacheReadTokens ?? 0,
+          cacheCreateTokens: reported.cacheCreateTokens ?? 0,
+          costUsd: reported.costUsd ?? 0,
+          ms: Date.now() - callStart,
+        });
+        llm.setUsage({
+          inputTokens: reported.inputTokens ?? 0,
+          outputTokens: reported.outputTokens ?? 0,
+          cacheReadTokens: reported.cacheReadTokens ?? 0,
+          cacheCreateTokens: reported.cacheCreateTokens ?? 0,
+          ms: Date.now() - callStart,
+        });
+      } else {
+        llm.setUsage({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreateTokens: 0, ms: Date.now() - callStart });
+      }
 
-    return opts.extractText(result.stdout);
+      return opts.extractText(result.stdout);
+    });
   }
 
   return self;

@@ -44,6 +44,11 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-node": "^0.302.0",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
     "execa": "^9.5.2",
     "imapflow": "^1.7.2",
     "playwright": "^1.49.1",

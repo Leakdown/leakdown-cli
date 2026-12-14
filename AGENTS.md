@@ -639,6 +639,8 @@ as such in `verifications.jsonl`.
 | Path | Owns | Touch it when |
 |---|---|---|
 | `src/cli.ts` | Flag parsing, the wizard, `prepareSite`/`prepareSitePersonas`, and every stage wired end to end. The only file that knows about every other. | Adding a flag or changing the run order |
+| `src/instrumentation.ts` | OTel tracing, off unless `LEAKDOWN_OTEL=1` or an endpoint env var is set: `leakdown.run` / `leakdown.step` / `gen_ai.client.inference` spans. When disabled the SDK is never imported and every helper is a no-op. Imported first by `cli.ts`. | Changing what is traced or how it is enabled |
+| `src/env.ts` | `loadDotEnv()` — `.env` loading, shared so import-time readers (instrumentation) see the same env as `cli.ts` | Changing `.env` handling |
 | `src/session.ts` | The step loop, exit conditions (`completed`, `abandoned`, `guardrail`, `couldnotrun`), `checkAssertions()`, the flow stop point, `goalExitCode()`, `stuckPattern()`, inbox merging | Changing how a journey runs or ends |
 | `src/types.ts` | `Persona`; the `Decision` / `StepEvent` / `Verdict` zod schemas; the `Brain` and `BrainContext` interfaces; `SAFETY_RULES` prompt text | Changing the decision contract |
 | `src/safety.ts` | `blockedAction()` — label extraction, Luhn, payment and SSO matching | Adding or relaxing a guard |
